@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 import requests
 
-from data_pipeline.modules.climate.open_meteo_api import OpenMeteoClient
+from data_pipeline.modules.climate import OpenMeteoClient
 
 
 class FakeResponse:

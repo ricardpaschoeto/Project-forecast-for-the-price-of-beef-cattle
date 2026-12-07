@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 import requests
 
-from data_pipeline.modules.climate.inmet_api import InmetClient
+from data_pipeline.modules.climate import InmetClient
 
 
 class FakeResponse:
@@ -97,9 +97,7 @@ def test_get_daily_rejects_reversed_period():
 
 def test_get_daily_propagates_http_errors():
     error = requests.HTTPError("Open-Meteo unavailable")
-    client = InmetClient(
-        http_client=FakeHttpClient(FakeResponse(error=error))
-    )
+    client = InmetClient(http_client=FakeHttpClient(FakeResponse(error=error)))
 
     with pytest.raises(requests.HTTPError, match="Open-Meteo unavailable"):
         client.get_daily(

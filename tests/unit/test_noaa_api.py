@@ -4,8 +4,7 @@ import pandas as pd
 import pytest
 import requests
 
-from data_pipeline.modules.climate.noaa_api import NoaaClient
-
+from data_pipeline.modules.climate import NoaaClient
 
 NOAA_CONTENT = """SEAS YR TOTAL ANOM
 DJF  2020  10.0  0.5
@@ -34,18 +33,14 @@ class FakeHttpClient:
 
 
 def test_get_oni_parses_seasons_and_forward_fills_daily_values():
-    client = NoaaClient(
-        http_client=FakeHttpClient(FakeResponse(text=NOAA_CONTENT))
-    )
+    client = NoaaClient(http_client=FakeHttpClient(FakeResponse(text=NOAA_CONTENT)))
 
     result = client.get_oni(
         dt.date(2020, 1, 15),
         dt.date(2020, 2, 2),
     )
 
-    assert result.index.equals(
-        pd.date_range("2020-01-15", "2020-02-02", freq="D")
-    )
+    assert result.index.equals(pd.date_range("2020-01-15", "2020-02-02", freq="D"))
     assert result.loc["2020-01-15", "el_nino"] == 0.5
     assert result.loc["2020-02-02", "el_nino"] == 0.5
 
@@ -62,15 +57,13 @@ def test_get_oni_uses_noaa_endpoint_and_timeout():
 def test_get_oni_rejects_reversed_period():
     client = NoaaClient()
 
-    with pytest.raises(ValueError, match="A data inicial deve ser anterior"):
+    with pytest.raises(ValueError, match="The start date must be on or before the end date"):
         client.get_oni(dt.date(2020, 2, 1), dt.date(2020, 1, 1))
 
 
 def test_get_oni_propagates_http_errors():
     error = requests.HTTPError("NOAA unavailable")
-    client = NoaaClient(
-        http_client=FakeHttpClient(FakeResponse(error=error))
-    )
+    client = NoaaClient(http_client=FakeHttpClient(FakeResponse(error=error)))
 
     with pytest.raises(requests.HTTPError, match="NOAA unavailable"):
         client.get_oni(dt.date(2020, 1, 15), dt.date(2020, 1, 16))

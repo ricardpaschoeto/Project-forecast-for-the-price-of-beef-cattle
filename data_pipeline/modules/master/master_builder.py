@@ -3,58 +3,68 @@
 from __future__ import annotations
 
 import datetime as dt
+
 import numpy as np
 import pandas as pd
-
-from utils.date_utils import parse_date_br, ensure_date_range_df
-from modules.market import get_market_data, fill_beef_trade_and_tariffs
-from modules.macro import get_macro_data
 from modules.climate import get_climate_data
+from modules.macro import get_macro_data
+from modules.market.market_builder import get_market_data
 from modules.seasonality import get_calendar_features
-
+from utils.date_utils import ensure_date_range_df, parse_date_br
 
 # ---- Lista completa de colunas esperadas no dataframe final ----
 _EXPECTED_COLUMNS = [
     # índice / data
     "data",
-
-    # tarifas & exportações
-    "Taxa_EUA",
-    "Volume_exportação_EUA",
-    "Taxa_UE",
-    "Volume_exportação_EUROPA",
-    "Taxa_china",
-    "Volume_exportação_ASIA",
-
-    # mercado (USD/BRL, proxies commodities)
-    "boi_real", "boi_dolar",
-    "soja_real", "soja_dolar",
-    "milho_real", "milho_dolar",
-    "dolar",
-    "cme",
-
+    # mercado (indicadores CEPEA)
+    "boi_negociado",
+    # "boi_real",
+    # "boi_dolar",
+    "soja_real",
+    "milho_real",
     # calendário / sazonalidade
-    "CovidPeriodFlag", "ciclo", "aspecto",
+    "CovidPeriodFlag",
+    "ciclo",
+    "aspecto",
     "ano_novo_flag",
-    "carnaval_core_flag", "carnaval_window_flag",
-    "pascoa_flag", "pascoa_window_flag",
-    "dias_maes_flag", "dias_maes_weekend_flag",
+    "carnaval_core_flag",
+    "carnaval_window_flag",
+    "pascoa_flag",
+    "pascoa_window_flag",
+    "dias_maes_flag",
+    "dias_maes_weekend_flag",
     "festas_juninas_flag",
-    "santo_antonio_flag", "sao_joao_flag", "sao_pedro_flag",
-    "ferias_midyear_flag", "ferias_verao_flag",
-    "dias_pais_flag", "dias_pais_weekend_flag",
-    "independencia_flag", "independencia_window_flag",
+    "santo_antonio_flag",
+    "sao_joao_flag",
+    "sao_pedro_flag",
+    "ferias_midyear_flag",
+    "ferias_verao_flag",
+    "dias_pais_flag",
+    "dias_pais_weekend_flag",
+    "independencia_flag",
+    "independencia_window_flag",
     "dia_criancas_flag",
-    "finados_flag", "finados_weekend_flag",
-    "natal_flag", "natal_window_flag",
+    "finados_flag",
+    "finados_weekend_flag",
+    "natal_flag",
+    "natal_window_flag",
     "fim_ano_window_flag",
     "sazonal_carne_weight",
-
     # clima
-    "scpdsi", "el nino", "precip_total_mm", "TEMPERATURA",
-
+    "scpdsi",
+    "el nino",
+    "precip_total_mm",
+    "TEMPERATURA",
     # macro
-    "selic", "ipca", "pib_brasil", "pib_agro",
+    "dolar_brl",
+    "selic",
+    "Taxa_EUA",
+    "Taxa_EU",
+    "Taxa_china",
+    "Taxa_china_5y",
+    "ipca",
+    "pib_brasil",
+    "pib_agro",
 ]
 
 
@@ -78,7 +88,9 @@ def _build_climate_block(
     climate_cols = ["precip_total_mm", "TEMPERATURA", "scpdsi", "el nino"]
 
     if not config:
-        return pd.DataFrame(index=pd.date_range(start, end, freq="D"), columns=climate_cols)
+        return pd.DataFrame(
+            index=pd.date_range(start, end, freq="D"), columns=climate_cols
+        )
 
     estacoes = (config.get("climate", {}) or {}).get("estacoes_inmet")
     bbox = (config.get("climate", {}) or {}).get("terraclimate_bbox")
@@ -86,7 +98,9 @@ def _build_climate_block(
 
     # Se algum dos parâmetros for None, retorna blocos vazios (NaN)
     if not estacoes or not bbox or not nc_path:
-        return pd.DataFrame(index=pd.date_range(start, end, freq="D"), columns=climate_cols)
+        return pd.DataFrame(
+            index=pd.date_range(start, end, freq="D"), columns=climate_cols
+        )
 
     return get_climate_data(
         start=start,
@@ -135,8 +149,6 @@ def build_master_dataframe(
 
     # -------- Bloco de Mercado --------
     df_market = get_market_data(start, end, force_refresh=force_refresh)
-    # (opcional) reforçar as tarifas/volumes via função dedicada
-    df_market = fill_beef_trade_and_tariffs(df_market, start, end)
     df_market = ensure_date_range_df(df_market, start, end)
 
     # -------- Bloco Macro --------
@@ -160,7 +172,9 @@ def build_master_dataframe(
     df = ensure_date_range_df(df, start, end)
 
     # Coluna 'data' (datetime): mantém compatibilidade com seu script original
-    df["data"] = df.index  # se quiser string: df["data"] = df.index.strftime("%d-%m-%Y")
+    df["data"] = (
+        df.index
+    )  # se quiser string: df["data"] = df.index.strftime("%d-%m-%Y")
 
     # Garante todas as colunas esperadas
     df = _ensure_columns(df, _EXPECTED_COLUMNS)

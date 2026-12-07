@@ -1,49 +1,59 @@
+from __future__ import annotations
+
 import datetime as dt
+
 import numpy as np
 import pandas as pd
+from modules.macro.bcb_source import BcbSource
+from modules.macro.ecb_source import EcbSource
+from modules.macro.fred_source import FredSource
+from modules.macro.ibge_source import IbgeSource
+from modules.macro.lpr_source import LprSource
 
-from utils.date_utils import ensure_date_range_df
-from modules.macro.bcb_api import get_bcb_series_raw
+
+def _daily_values(
+    series: pd.DataFrame,
+    index: pd.DatetimeIndex,
+    column: str = "value",
+) -> pd.Series:
+    if series.empty:
+        return pd.Series(np.nan, index=index, dtype=float)
+    if column not in series.columns:
+        raise ValueError(f"Macro source is missing the '{column}' column.")
+
+    values = pd.to_numeric(series[column], errors="coerce")
+    values.index = pd.to_datetime(values.index)
+    values = values.groupby(level=0).last().sort_index()
+    timeline = values.reindex(values.index.union(index)).sort_index().ffill()
+    return timeline.reindex(index)
 
 
 def get_macro_data(start: dt.date, end: dt.date) -> pd.DataFrame:
-    """
-    Constrói dataframe macroeconômico diário contendo:
+    """Build daily macroeconomic series from public historical sources."""
+    if start > end:
+        raise ValueError("The start date must be on or before the end date.")
 
-    - selic (SGS 432)  → meta Selic ao ano
-    - ipca (SGS 433)   → variação mensal do IPCA
-    - pib_brasil       → stub (NaN)
-    - pib_agro         → stub (NaN)
+    index = pd.date_range(start=start, end=end, freq="D", name="date")
+    macro = pd.DataFrame(index=index)
 
-    Usa ensure_date_range_df para expandir e ffill.
-    """
+    bcb = BcbSource()
+    macro["dolar_brl"] = _daily_values(
+        bcb.fetch_usd_brl(start, end),
+        index,
+    )
+    macro["selic"] = _daily_values(bcb.fetch_series(start, end), index)
+    macro["Taxa_EUA"] = _daily_values(FredSource().fetch_series(start, end), index)
+    macro["Taxa_EU"] = _daily_values(EcbSource().fetch_series(start, end), index)
 
-    base_idx = pd.date_range(start=start, end=end, freq="D")
-    macro = pd.DataFrame(index=base_idx)
-    macro.index.name = "date"
+    lpr = LprSource().fetch_series(start, end)
+    macro["Taxa_china"] = _daily_values(lpr, index, "lpr_1y")
+    macro["Taxa_china_5y"] = _daily_values(lpr, index, "lpr_5y")
 
-    # IDs comuns das séries SGS (validar se quiser atualizar)
-    series_map = {
-        "selic": 432,   # Meta Selic
-        "ipca": 433,    # IPCA var. mensal
-    }
+    ibge = IbgeSource()
+    for indicator in ("ipca", "pib_brasil", "pib_agro"):
+        macro[indicator] = _daily_values(
+            ibge.fetch_series(indicator, start, end),
+            index,
+        )
 
-    for name, series_id in series_map.items():
-        try:
-            df_raw = get_bcb_series_raw(series_id, start, end)
-        except Exception:
-            df_raw = pd.DataFrame(columns=["value"])
-
-        if df_raw.empty:
-            macro[name] = np.nan
-        else:
-            df = df_raw.rename(columns={"value": name})
-            df = ensure_date_range_df(df, start, end)
-            macro[name] = df[name]
-
-    # Stubs: você pode substituir por PIB trimestral (IBGE) interpolado
-    macro["pib_brasil"] = np.nan
-    macro["pib_agro"] = np.nan
-
-    macro = ensure_date_range_df(macro, start, end)
     return macro

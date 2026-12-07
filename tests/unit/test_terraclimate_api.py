@@ -2,9 +2,11 @@ import datetime as dt
 
 import numpy as np
 import pandas as pd
+import pytest
+import requests
 import xarray as xr
 
-from data_pipeline.modules.climate.terraclimate_api import TerraClimateClient
+from data_pipeline.modules.climate import TerraClimateClient
 
 
 class FakeResponse:
@@ -29,6 +31,11 @@ class FakeHttpClient:
     def get(self, url, **kwargs):
         self.get_urls.append(url)
         return FakeResponse()
+
+
+class FailingHttpClient:
+    def head(self, url, **kwargs):
+        raise requests.ConnectionError("TerraClimate is unavailable")
 
 
 def test_to_daily_dataframe_forward_fills_monthly_values():
@@ -62,7 +69,7 @@ def test_get_scpdsi_rejects_reversed_period():
             {},
         )
     except ValueError as error:
-        assert str(error) == "A data inicial deve ser anterior à data final."
+        assert str(error) == "The start date must be on or before the end date."
     else:
         raise AssertionError("Era esperada uma exceção para período invertido")
 
@@ -83,3 +90,14 @@ def test_load_year_removes_downloaded_file(tmp_path, monkeypatch):
     assert not downloaded_file.exists()
     assert http_client.head_urls == [client._build_url(2020)]
     assert http_client.get_urls == [client._build_url(2020)]
+
+
+def test_load_available_years_propagates_http_errors(tmp_path):
+    client = TerraClimateClient(
+        data_dir=str(tmp_path),
+        http_client=FailingHttpClient(),
+        today=dt.date(2020, 1, 1),
+    )
+
+    with pytest.raises(requests.ConnectionError, match="TerraClimate is unavailable"):
+        client._load_available_years(dt.date(2020, 1, 1), {})

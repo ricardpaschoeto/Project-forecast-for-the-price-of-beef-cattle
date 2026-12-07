@@ -1,16 +1,16 @@
-import io
 import datetime as dt
-from typing import Any
+import io
+from typing import Any, ClassVar
 
 import pandas as pd
 import requests
 
 
 class NoaaClient:
-    """Cliente para consultar e preparar o índice ONI da NOAA."""
+    """Client for retrieving and preparing NOAA's ONI index."""
 
     _URL = "https://www.cpc.ncep.noaa.gov/data/indices/oni.ascii.txt"
-    _SEASON_MONTHS = {
+    _SEASON_MONTHS: ClassVar[dict[str, int]] = {
         "DJF": 1,
         "JFM": 2,
         "FMA": 3,
@@ -29,9 +29,9 @@ class NoaaClient:
         self.http_client = http_client
 
     def get_oni(self, start: dt.date, end: dt.date) -> pd.DataFrame:
-        """Retorna o índice ONI diário para o período solicitado."""
+        """Return the daily ONI index for the requested period."""
         if start > end:
-            raise ValueError("A data inicial deve ser anterior à data final.")
+            raise ValueError("The start date must be on or before the end date.")
 
         data = self._fetch_data()
         return self._to_daily_dataframe(data, start, end)
@@ -71,7 +71,7 @@ class NoaaClient:
     ) -> pd.DataFrame:
         data = self._parse_data(content)
         last_available = data.index.max()
-        print(f"Última data disponível NOAA: {last_available:%Y-%m-%d}")
+        print(f"Last available NOAA date: {last_available:%Y-%m-%d}")
 
         daily_index = pd.date_range(
             start=data.index.min(),
@@ -85,7 +85,7 @@ class NoaaClient:
 
 
 def get_noaa_oni(start: dt.date, end: dt.date) -> pd.DataFrame:
-    """Mantém a API funcional usada pelo pipeline de clima."""
+    """Preserve the functional API used by the climate pipeline."""
     return NoaaClient().get_oni(start, end)
 
 

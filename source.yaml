@@ -1,0 +1,416 @@
+catalog_version: "2.0"
+
+defaults:
+
+  output_schema:
+    data: datetime64[ns]
+    valor: float64
+
+  storage:
+    raw_dir: "data/raw"
+    bronze_dir: "data/bronze"
+    silver_dir: "data/silver"
+
+  retry:
+    attempts: 3
+    timeout_seconds: 120
+
+parsers:
+
+  html_table:
+    library: pandas.read_html
+
+  excel:
+    library: pandas.read_excel
+
+  csv:
+    library: pandas.read_csv
+
+  fixed_width:
+    library: pandas.read_fwf
+
+  zip_csv:
+    unzip: true
+    parser: csv
+
+  zip_excel:
+    unzip: true
+    parser: excel
+
+sources:
+
+  boi_negociado:
+
+    provider: cepea
+
+    series_id: boi_gordo_real
+
+    frequency: daily
+
+    url: "https://www.cepea.esalq.usp.br/br/indicador/boi-gordo.aspx"
+
+    download_strategy: html
+
+    parser: html_table
+
+    unit: "R$/@"
+
+    date_column: "Data"
+
+    value_column: "Valor"
+
+    output_column: boi_negociado
+
+    missing_strategy: forward_fill
+
+  # boi_dolar:
+
+  #   provider: cepea
+
+  #   series_id: boi_gordo_usd
+
+  #   frequency: daily
+
+  #   url: "https://www.cepea.esalq.usp.br/br/indicador/boi-gordo.aspx"
+
+  #   download_strategy: html
+
+  #   parser: html_table
+
+  #   unit: "US$/@"
+
+  #   date_column: "Data"
+
+  #   value_column: "Valor"
+
+  #   output_column: boi_dolar
+
+  soja_real:
+
+    provider: cepea
+
+    series_id: soja_real
+
+    frequency: daily
+
+    url: "https://www.cepea.esalq.usp.br/br/indicador/soja.aspx"
+
+    download_strategy: html
+
+    parser: html_table
+
+    unit: "R$/saca"
+
+    date_column: "Data"
+
+    value_column: "Valor"
+
+    output_column: soja_real
+
+  # soja_dolar:
+
+  #   provider: cepea
+
+  #   series_id: soja_usd
+
+  #   frequency: daily
+
+  #   url: "https://www.cepea.esalq.usp.br/br/indicador/soja.aspx"
+
+  #   download_strategy: html
+
+  #   parser: html_table
+
+  #   unit: "US$/saca"
+
+  #   date_column: "Data"
+
+  #   value_column: "Valor"
+
+  #   output_column: soja_dolar
+
+  milho_real:
+
+    provider: cepea
+
+    series_id: milho_real
+
+    frequency: daily
+
+    url: "https://www.cepea.esalq.usp.br/br/indicador/milho.aspx"
+
+    download_strategy: html
+
+    parser: html_table
+
+    unit: "R$/saca"
+
+    date_column: "Data"
+
+    value_column: "Valor"
+
+    output_column: milho_real
+
+  # milho_dolar:
+
+  #   provider: cepea
+
+  #   series_id: milho_usd
+
+  #   frequency: daily
+
+  #   url: "https://www.cepea.esalq.usp.br/br/indicador/milho.aspx"
+
+  #   download_strategy: html
+
+  #   parser: html_table
+
+  #   unit: "US$/saca"
+
+  #   date_column: "Data"
+
+  #   value_column: "Valor"
+
+  #   output_column: milho_dolar
+
+  # boi_futuro:
+
+  #   provider: b3
+
+  #   series_id: BGI
+
+  #   frequency: daily
+
+  #   url: "https://www.b3.com.br"
+
+  #   download_strategy: cotahist_zip
+
+  #   parser: fixed_width
+
+  #   contract_code: "BGI"
+
+  #   date_column: trade_date
+
+  #   value_column: close_price
+
+  #   output_column: boi_futuro
+
+  # soja_futuro:
+
+  #   provider: cme
+
+  #   series_id: soybean_futures
+
+  #   frequency: daily
+
+  #   url: "https://www.cmegroup.com/markets/agriculture/oilseeds/soybean.contractSpecs.html"
+
+  #   download_strategy: html
+
+  #   parser: html_table
+
+  #   date_column: Date
+
+  #   value_column: Settlement
+
+  #   output_column: soja_futuro
+
+  # milho_futuro:
+
+  #   provider: cme
+
+  #   series_id: corn_futures
+
+  #   frequency: daily
+
+  #   url: "https://www.cmegroup.com/markets/agriculture/grains/corn.contractSpecs.html"
+
+  #   download_strategy: html
+
+  #   parser: html_table
+
+  #   date_column: Date
+
+  #   value_column: Settlement
+
+  #   output_column: milho_futuro
+
+  cme:
+
+    provider: cme
+
+    series_id: live_cattle
+
+    frequency: daily
+
+    url: "https://www.cmegroup.com/markets/agriculture/livestock/live-cattle.html"
+
+    download_strategy: html
+
+    parser: html_table
+
+    date_column: Date
+
+    value_column: Settlement
+
+    output_column: cme
+
+  dolar:
+
+    provider: bcb
+
+    series_id: ptax
+
+    frequency: daily
+
+    url: "https://www.bcb.gov.br/estabilidadefinanceira/historicocotacoes"
+
+    download_strategy: csv
+
+    parser: csv
+
+    date_column: data
+
+    value_column: cotacao_compra
+
+    output_column: dolar
+
+  selic:
+
+    provider: bcb
+
+    series_id: selic_meta
+
+    frequency: monthly
+
+    url: "https://www.bcb.gov.br/controleinflacao/historicotaxasjuros"
+
+    download_strategy: csv
+
+    parser: csv
+
+    date_column: data
+
+    value_column: valor
+
+    output_column: selic
+
+  Taxa_EUA:
+
+    provider: fred
+
+    series_id: FEDFUNDS
+
+    frequency: monthly
+
+    url: "https://fred.stlouisfed.org/series/FEDFUNDS"
+
+    download_strategy: csv
+
+    parser: csv
+
+    date_column: DATE
+
+    value_column: FEDFUNDS
+
+    output_column: Taxa_EUA
+
+  Taxa_EU:
+
+    provider: ecb
+
+    series_id: ECB_DEPOSIT_RATE
+
+    frequency: monthly
+
+    url: "https://www.ecb.europa.eu/stats"
+
+    download_strategy: csv
+
+    parser: csv
+
+    date_column: DATE
+
+    value_column: VALUE
+
+    output_column: Taxa_EU
+
+  Taxa_china:
+
+    provider: pboc
+
+    series_id: LPR
+
+    frequency: monthly
+
+    url: "http://www.pbc.gov.cn"
+
+    download_strategy: html
+
+    parser: html_table
+
+    date_column: Date
+
+    value_column: Rate
+
+    output_column: Taxa_china
+
+  ipca:
+
+    provider: ibge
+
+    series_id: SIDRA_1737
+
+    frequency: monthly
+
+    url: "https://sidra.ibge.gov.br"
+
+    download_strategy: excel
+
+    parser: excel
+
+    date_column: mês
+
+    value_column: valor
+
+    output_column: ipca
+
+  pib_brasil:
+
+    provider: ibge
+
+    series_id: SIDRA_5938
+
+    frequency: quarterly
+
+    url: "https://sidra.ibge.gov.br"
+
+    download_strategy: excel
+
+    parser: excel
+
+    date_column: trimestre
+
+    value_column: valor
+
+    output_column: pib_brasil
+
+  pib_agro:
+
+    provider: ibge
+
+    series_id: SIDRA_5938
+
+    frequency: quarterly
+
+    url: "https://sidra.ibge.gov.br"
+
+    download_strategy: excel
+
+    parser: excel
+
+    date_column: trimestre
+
+    value_column: valor_agro
+
+    output_column: pib_agro

@@ -3,8 +3,7 @@ import datetime as dt
 import pandas as pd
 import pytest
 
-from data_pipeline.modules.climate.climate_builder import ClimateBuilder
-
+from data_pipeline.modules.climate import ClimateBuilder
 
 BBOX = {
     "min_lat": -20.0,
@@ -111,10 +110,10 @@ def test_build_keeps_schema_when_a_source_is_empty():
 def test_build_rejects_invalid_period_and_bbox():
     builder = ClimateBuilder()
 
-    with pytest.raises(ValueError, match="A data inicial deve ser anterior"):
+    with pytest.raises(ValueError, match="The start date must be on or before the end date"):
         builder.build(dt.date(2026, 1, 2), dt.date(2026, 1, 1), [], BBOX)
 
-    with pytest.raises(ValueError, match="Bounding box sem campos obrigatórios"):
+    with pytest.raises(ValueError, match="Bounding box is missing required fields"):
         builder.build(
             dt.date(2026, 1, 1),
             dt.date(2026, 1, 2),

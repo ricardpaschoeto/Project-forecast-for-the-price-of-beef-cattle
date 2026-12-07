@@ -1,7 +1,9 @@
+from __future__ import annotations
+
 import datetime as dt
 import os
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import pandas as pd
 import requests
@@ -9,7 +11,7 @@ import xarray as xr
 
 
 class TerraClimateClient:
-    """Cliente para baixar e preparar o índice scPDSI do TerraClimate."""
+    """Client for downloading and preparing the TerraClimate scPDSI index."""
 
     _BASE_URL = "https://climate.northwestknowledge.net/TERRACLIMATE-DATA"
     _VARIABLE = "PDSI"
@@ -18,7 +20,7 @@ class TerraClimateClient:
         self,
         data_dir: str = "data_pipeline/sensors",
         http_client: Any = requests,
-        today: Optional[dt.date] = None,
+        today: dt.date | None = None,
     ) -> None:
         self.data_dir = Path(data_dir)
         self.http_client = http_client
@@ -30,26 +32,26 @@ class TerraClimateClient:
         end: dt.date,
         bbox: dict,
     ) -> pd.DataFrame:
-        """Retorna o scPDSI diário para o período e a região solicitados."""
+        """Return daily scPDSI for the requested period and region."""
         if start > end:
-            raise ValueError("A data inicial deve ser anterior à data final.")
+            raise ValueError("The start date must be on or before the end date.")
 
         self.data_dir.mkdir(parents=True, exist_ok=True)
         datasets = self._load_available_years(start, bbox)
         if not datasets:
-            raise RuntimeError("Nenhum arquivo TerraClimate foi encontrado.")
+            raise RuntimeError("No TerraClimate files were found.")
 
         return self._to_daily_dataframe(xr.concat(datasets, dim="time"), start, end)
 
     def _load_available_years(self, start: dt.date, bbox: dict) -> list[xr.DataArray]:
         datasets = []
-        print("Localizando arquivos disponíveis...")
+        print("Locating available files...")
 
         for year in range(start.year - 1, self.today.year + 1):
             try:
                 datasets.append(self._load_year(year, bbox))
-            except Exception as error:
-                print(f"Erro ao baixar {year}: {error}")
+            except FileNotFoundError:
+                continue
 
         return datasets
 
@@ -60,11 +62,12 @@ class TerraClimateClient:
         if not nc_file.exists():
             url = self._build_url(year)
             response = self.http_client.head(url, timeout=30, allow_redirects=True)
-            if response.status_code >= 400:
-                print(f"Ano {year} indisponível.")
+            if response.status_code == 404:
+                print(f"Year {year} is unavailable.")
                 raise FileNotFoundError(year)
+            response.raise_for_status()
 
-            print(f"Baixando {year}...")
+            print(f"Downloading {year}...")
             response = self.http_client.get(url, stream=True, timeout=300)
             response.raise_for_status()
             with nc_file.open("wb") as file:
@@ -79,7 +82,7 @@ class TerraClimateClient:
                 try:
                     os.remove(nc_file)
                 except OSError as error:
-                    print(f"Erro ao remover {nc_file}: {error}")
+                    print(f"Failed to remove {nc_file}: {error}")
 
     def _build_url(self, year: int) -> str:
         return f"{self._BASE_URL}/TerraClimate_pdsi_{year}.nc"
@@ -106,16 +109,14 @@ class TerraClimateClient:
         df_monthly = df_monthly.set_index("time").sort_index()
         last_available = df_monthly[self._VARIABLE].dropna().index.max()
 
-        print(f"Última data disponível TerraClimate: {last_available:%Y-%m-%d}")
+        print(f"Last available TerraClimate date: {last_available:%Y-%m-%d}")
         daily_index = pd.date_range(
             start=df_monthly.index.min(),
             end=max(pd.Timestamp(end), last_available),
             freq="D",
         )
-        df_daily = (
-            df_monthly.resample("D").ffill().reindex(daily_index).ffill()
-        )
-        result = df_daily.loc[pd.Timestamp(start):pd.Timestamp(end)].copy()
+        df_daily = df_monthly.resample("D").ffill().reindex(daily_index).ffill()
+        result = df_daily.loc[pd.Timestamp(start) : pd.Timestamp(end)].copy()
         result.index.name = "date"
         return result.rename(columns={self._VARIABLE: "scpdsi"})[["scpdsi"]]
 
@@ -126,7 +127,7 @@ def get_terraclimate_scpdsi(
     bbox: dict,
     data_dir: str = "data_pipeline/sensors",
 ) -> pd.DataFrame:
-    """Mantém a API funcional usada pelos pipelines existentes."""
+    """Preserve the functional API used by existing pipelines."""
     return TerraClimateClient(data_dir=data_dir).get_scpdsi(start, end, bbox)
 
 

@@ -1,7 +1,8 @@
 import datetime as dt
+
+import holidays
 import numpy as np
 import pandas as pd
-import holidays
 from dateutil.easter import easter as holidays_easter
 
 
@@ -24,17 +25,7 @@ def _second_sunday(year: int, month: int) -> dt.date:
 
 
 def get_calendar_features(start: dt.date, end: dt.date) -> pd.DataFrame:
-    """
-    Constrói todas as features sazonais e de calendário:
-    - Feriados
-    - Carnaval
-    - Páscoa
-    - Datas comerciais
-    - Férias
-    - Sazonalidade de carne
-    - Ciclo e aspecto
-    - Flag COVID (2020–2021)
-    """
+    """Build seasonal and calendar features for the requested date range."""
 
     idx = pd.date_range(start=start, end=end, freq="D")
     df = pd.DataFrame(index=idx)
@@ -51,13 +42,12 @@ def get_calendar_features(start: dt.date, end: dt.date) -> pd.DataFrame:
         (df.index.date <= covid_end)
     ).astype(int)
 
-    # --------- SINALIZAÇÕES ADEQUADAS ---------
-    # Ciclo anual
+    # --------- ANNUAL CYCLE ---------
     doy = df.index.dayofyear.values
     df["ciclo"] = doy / 365.25
     df["aspecto"] = np.sin(2 * np.pi * doy / 365.25)
 
-    # --------- Inicializa todas as flags ---------
+    # --------- INITIALIZE FLAGS ---------
     flags = [
         "ano_novo_flag",
         "carnaval_core_flag", "carnaval_window_flag",
@@ -76,20 +66,19 @@ def get_calendar_features(start: dt.date, end: dt.date) -> pd.DataFrame:
     for col in flags:
         df[col] = 0
 
-    # --------- Loop por ano ---------
+    # --------- YEARLY FEATURES ---------
     for y in years:
-
-        # Ano novo
+        # New Year's Day
         ano_novo = dt.date(y, 1, 1)
         _mark_single_date(df, "ano_novo_flag", ano_novo)
 
-        # Páscoa
+        # Easter
         pascoa = holidays_easter(y)
         pascoa = dt.date(pascoa.year, pascoa.month, pascoa.day)
         _mark_single_date(df, "pascoa_flag", pascoa)
         _mark_date_range(df, "pascoa_window_flag", pascoa - dt.timedelta(days=3), pascoa)
 
-        # Carnaval
+        # Carnival
         carnaval_dates = [d for d, name in br_holidays.items() if d.year == y and "Carnaval" in str(name)]
         if carnaval_dates:
             carnav_tuesday = next((d for d in carnaval_dates if d.weekday() == 1), max(carnaval_dates))
@@ -97,27 +86,27 @@ def get_calendar_features(start: dt.date, end: dt.date) -> pd.DataFrame:
             _mark_single_date(df, "carnaval_core_flag", carnav_tuesday)
             _mark_date_range(df, "carnaval_window_flag", carnav_tuesday - dt.timedelta(days=4), carnav_tuesday)
 
-        # Dia das Mães → 2º domingo de maio
+        # Mother's Day: second Sunday in May
         dia_maes = _second_sunday(y, 5)
         _mark_single_date(df, "dias_maes_flag", dia_maes)
         _mark_date_range(df, "dias_maes_weekend_flag", dia_maes - dt.timedelta(days=2), dia_maes)
 
-        # Dia dos Pais → 2º domingo de agosto
+        # Father's Day: second Sunday in August
         dia_pais = _second_sunday(y, 8)
         _mark_single_date(df, "dias_pais_flag", dia_pais)
         _mark_date_range(df, "dias_pais_weekend_flag", dia_pais - dt.timedelta(days=2), dia_pais)
 
-        # Festas juninas
+        # June festivities
         _mark_date_range(df, "festas_juninas_flag", dt.date(y, 6, 1), dt.date(y, 6, 30))
         _mark_single_date(df, "santo_antonio_flag", dt.date(y, 6, 13))
         _mark_single_date(df, "sao_joao_flag", dt.date(y, 6, 24))
         _mark_single_date(df, "sao_pedro_flag", dt.date(y, 6, 29))
 
-        # Férias
+        # School holidays
         _mark_date_range(df, "ferias_midyear_flag", dt.date(y, 7, 1), dt.date(y, 7, 31))
         _mark_date_range(df, "ferias_verao_flag", dt.date(y, 1, 1), dt.date(y, 1, 31))
 
-        # Independência
+        # Independence Day
         indeps = [d for d, n in br_holidays.items() if d.year == y and "Independência" in str(n)]
         indep = indeps[0] if indeps else dt.date(y, 9, 7)
         indep = dt.date(indep.year, indep.month, indep.day)
@@ -125,23 +114,23 @@ def get_calendar_features(start: dt.date, end: dt.date) -> pd.DataFrame:
         _mark_single_date(df, "independencia_flag", indep)
         _mark_date_range(df, "independencia_window_flag", indep - dt.timedelta(days=2), indep)
 
-        # Dia das crianças
+        # Children's Day
         _mark_single_date(df, "dia_criancas_flag", dt.date(y, 10, 12))
 
-        # Finados
+        # All Souls' Day
         fin = dt.date(y, 11, 2)
         _mark_single_date(df, "finados_flag", fin)
         _mark_date_range(df, "finados_weekend_flag", fin - dt.timedelta(days=2), fin)
 
-        # Natal
+        # Christmas
         natal = dt.date(y, 12, 25)
         _mark_single_date(df, "natal_flag", natal)
         _mark_date_range(df, "natal_window_flag", dt.date(y, 12, 20), natal)
 
-        # Fim do ano
+        # End-of-year period
         _mark_date_range(df, "fim_ano_window_flag", dt.date(y, 12, 26), dt.date(y, 12, 31))
 
-    # --------- Pesos sazonais de carne ---------
+    # --------- SEASONAL BEEF WEIGHTS ---------
     month_weights = {
         1: 1.15, 2: 1.00, 3: 1.00, 4: 0.95, 5: 1.05, 6: 1.10,
         7: 1.10, 8: 1.00, 9: 0.95, 10: 1.00, 11: 1.05, 12: 1.20,

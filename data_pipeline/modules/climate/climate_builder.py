@@ -1,25 +1,27 @@
+from __future__ import annotations
+
 import datetime as dt
-from typing import Optional
+from typing import Any, ClassVar
 
 import numpy as np
 import pandas as pd
 
 if __package__:
-    from .inmet_api import InmetClient
-    from .noaa_api import NoaaClient
-    from .open_meteo_api import OpenMeteoClient
-    from .terraclimate_api import TerraClimateClient
+    from .inmet_source import InmetClient
+    from .noaa_source import NoaaClient
+    from .open_meteo_source import OpenMeteoClient
+    from .terraclimate_source import TerraClimateClient
 else:
-    from inmet_api import InmetClient
-    from noaa_api import NoaaClient
-    from open_meteo_api import OpenMeteoClient
-    from terraclimate_api import TerraClimateClient
+    from data_pipeline.modules.climate.inmet_source import InmetClient
+    from data_pipeline.modules.climate.noaa_source import NoaaClient
+    from data_pipeline.modules.climate.open_meteo_source import OpenMeteoClient
+    from data_pipeline.modules.climate.terraclimate_source import TerraClimateClient
 
 
 class ClimateBuilder:
-    """Orquestra as fontes e monta o DataFrame climático consolidado."""
+    """Orchestrate the climate data sources into a consolidated DataFrame."""
 
-    CLIMATE_COLUMNS = [
+    CLIMATE_COLUMNS: ClassVar[list[str]] = [
         "precip_total_mm",
         "TEMPERATURA",
         "scpdsi",
@@ -28,11 +30,11 @@ class ClimateBuilder:
 
     def __init__(
         self,
-        inmet_client: Optional[InmetClient] = None,
-        terraclimate_client: Optional[TerraClimateClient] = None,
-        noaa_client: Optional[NoaaClient] = None,
-        precipitation_client: Optional[OpenMeteoClient] = None,
-        logger: Optional[Any] = None,
+        inmet_client: InmetClient | None = None,
+        terraclimate_client: TerraClimateClient | None = None,
+        noaa_client: NoaaClient | None = None,
+        precipitation_client: OpenMeteoClient | None = None,
+        logger: Any | None = None,
     ) -> None:
         self.inmet_client = inmet_client or InmetClient()
         self.terraclimate_client = terraclimate_client or TerraClimateClient()
@@ -46,9 +48,11 @@ class ClimateBuilder:
         end: dt.date,
         estacoes_inmet: list[str],
         terraclimate_bbox: dict[str, float],
-        terraclimate_scpdsi_nc: Optional[str] = None,
+        terraclimate_scpdsi_nc: str | None = None,
     ) -> pd.DataFrame:
-        """Coleta, normaliza e combina os dados climáticos diários."""
+        """Collect, normalize, and combine daily climate data."""
+        # Retained for compatibility; current sources use the bbox center and their own data settings.
+        _ = estacoes_inmet, terraclimate_scpdsi_nc
         self._validate_period(start, end)
         latitude, longitude = self._get_bbox_center(terraclimate_bbox)
 
@@ -71,9 +75,7 @@ class ClimateBuilder:
             self._prepare_frame(frames[0], {"tmed": "TEMPERATURA"}),
             self._prepare_frame(frames[1], {}),
             self._prepare_frame(frames[2], {"el_nino": "el nino"}),
-            self._prepare_frame(
-                frames[3], {"precipitation_mm": "precip_total_mm"}
-            ),
+            self._prepare_frame(frames[3], {"precipitation_mm": "precip_total_mm"}),
         ]
         return self._merge_frames(renamed_frames, start, end)
 
@@ -126,7 +128,7 @@ class ClimateBuilder:
         missing_keys = required_keys.difference(bbox)
         if missing_keys:
             missing = ", ".join(sorted(missing_keys))
-            raise ValueError(f"Bounding box sem campos obrigatórios: {missing}")
+            raise ValueError(f"Bounding box is missing required fields: {missing}")
 
         latitude = (bbox["min_lat"] + bbox["max_lat"]) / 2
         longitude = (bbox["min_lon"] + bbox["max_lon"]) / 2
@@ -134,7 +136,7 @@ class ClimateBuilder:
 
     def _validate_period(self, start: dt.date, end: dt.date) -> None:
         if start > end:
-            raise ValueError("A data inicial deve ser anterior à data final.")
+            raise ValueError("The start date must be on or before the end date.")
 
 
 def get_climate_data(
@@ -142,13 +144,13 @@ def get_climate_data(
     end: dt.date,
     estacoes_inmet: list[str],
     terraclimate_bbox: dict[str, float],
-    terraclimate_scpdsi_nc: Optional[str] = None,
+    terraclimate_scpdsi_nc: str | None = None,
 ) -> pd.DataFrame:
-    """Fachada compatível para construir o bloco climático consolidado.
+    """Build the consolidated climate data block through a compatible facade.
 
-    ``estacoes_inmet`` e ``terraclimate_scpdsi_nc`` são mantidos para
-    compatibilidade com o master builder; os clientes atuais usam o centro
-    do bounding box e suas próprias configurações de dados.
+    ``estacoes_inmet`` and ``terraclimate_scpdsi_nc`` are retained for
+    compatibility with the master builder. Current clients use the bounding
+    box center and their own data settings.
     """
     return ClimateBuilder().build(
         start=start,
@@ -158,8 +160,10 @@ def get_climate_data(
         terraclimate_scpdsi_nc=terraclimate_scpdsi_nc,
     )
 
+
 def main():
     from utils.logger import PipelineLogger
+
     logger = PipelineLogger()
     start = dt.date(2020, 1, 1)
     end = dt.date(2026, 9, 30)
@@ -180,6 +184,7 @@ def main():
     )
 
     print(df)
+
 
 if __name__ == "__main__":
     main()

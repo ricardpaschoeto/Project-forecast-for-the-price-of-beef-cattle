@@ -1,318 +1,242 @@
-"""clean_pipeline.py
-
-Pipeline de limpeza de dados e engenharia de atributos.
-
-Este módulo foi refatorado para organizar as funções originais em uma classe,
-com responsabilidades bem definidas, tipagem, documentação e logs.
-
-Comportamento preservado (na essência):
-- Linhas com NA em colunas inteiras são removidas (dropna).
-- Em colunas float, valores faltantes são preenchidos por *forward fill* (ffill)
-  e, se ainda restarem NAs nessas colunas, as linhas correspondentes são removidas.
-- Colunas categóricas podem ser codificadas via one-hot (get_dummies) ou
-  codificação ordinal (mapeamento).
-
-Uso rápido:
-    python clean_pipeline.py
-
-Uso programático:
-    from clean_pipeline import DataCleanPipeline
-    pipeline = DataCleanPipeline(input_path='dados_agro_atualizado.csv')
-    df = pipeline.run()
-"""
+"""Clean a date-bounded dataset read from PostgreSQL."""
 
 from __future__ import annotations
 
-import logging
+import datetime as dt
 import os
+import sys
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Sequence, Union
+from pathlib import Path
+from typing import Protocol
 
 import pandas as pd
+from dotenv import load_dotenv
+
+if __package__ and __package__.startswith("data_pipeline."):
+    from ..utils import PipelineLogger, PostgresDataReader
+else:
+    data_pipeline_root = Path(__file__).resolve().parents[1]
+    if str(data_pipeline_root) not in sys.path:
+        sys.path.insert(0, str(data_pipeline_root))
+    from utils import PipelineLogger, PostgresDataReader
 
 
-# -----------------------------------------------------------------------------
-# Logging
-# -----------------------------------------------------------------------------
-logger = logging.getLogger(__name__)
-if not logger.handlers:
-    _handler = logging.StreamHandler()
-    _formatter = logging.Formatter(
-        fmt='[%(levelname)s] %(name)s - %(message)s'
-    )
-    _handler.setFormatter(_formatter)
-    logger.addHandler(_handler)
-logger.setLevel(logging.INFO)
+class DateRangeReader(Protocol):
+    """Interface for sources that read rows by an inclusive date range."""
+
+    def read_range(self, start: dt.date, end: dt.date) -> pd.DataFrame:
+        """Return rows within the requested date range."""
 
 
-# -----------------------------------------------------------------------------
-# Configuração
-# -----------------------------------------------------------------------------
-@dataclass
+@dataclass(frozen=True)
 class PipelineConfig:
-    """Configurações do pipeline.
+    """Configuration for one date-bounded cleaning run."""
 
-    Attributes
-    ----------
-    input_path:
-        Caminho do arquivo CSV de entrada.
-    output_path:
-        Caminho do arquivo CSV de saída.
-    categorical_onehot:
-        Lista de colunas categóricas a serem codificadas com one-hot.
-    categorical_ordinal:
-        Coluna categórica a ser codificada ordinalmente.
-    ordinal_mapping:
-        Dicionário de mapeamento para codificação ordinal.
-    save_index:
-        Se True, salva o índice no CSV de saída.
-    """
-
-    input_path: str
+    start_date: dt.date
+    end_date: dt.date
     output_path: str
-    categorical_onehot: List[str] = field(default_factory=lambda: ['ciclo', 'aspecto'])
-    categorical_ordinal: str = 'el nino'
-    ordinal_mapping: Dict[str, int] = field(
+    categorical_onehot: list[str] = field(
+        default_factory=lambda: ["ciclo", "aspecto"]
+    )
+    categorical_ordinal: str = "el nino"
+    ordinal_mapping: dict[str, int] = field(
         default_factory=lambda: {
-            'INEXISTENTE': 0,
-            'FRACO': 1,
-            'MÉDIO': 2,
-            'FORTE': 3,
+            "INEXISTENTE": 0,
+            "FRACO": 1,
+            "MÉDIO": 2,
+            "FORTE": 3,
         }
     )
     save_index: bool = True
 
 
 class DataCleanPipeline:
-    """Pipeline de limpeza e codificação de variáveis.
-
-    Esta classe encapsula as funções originais do arquivo em uma API orientada a
-    objetos, permitindo reuso, testes e parametrização.
-
-    Parameters
-    ----------
-    input_path:
-        Caminho para o CSV de entrada.
-    output_path:
-        Caminho para o CSV de saída.
-    config:
-        Configuração opcional. Se fornecida, sobrescreve input/output passados.
-    log_level:
-        Nível de log do módulo (ex.: logging.INFO).
-
-    Notes
-    -----
-    - O pipeline detecta automaticamente colunas int64 e float64.
-    - A limpeza de int64 é feita por remoção de linhas com NA nessas colunas.
-    - O preenchimento de float64 é feito por forward-fill (ffill).
-    """
+    """Read, clean, encode, and save data for a configured date range."""
 
     def __init__(
         self,
-        input_path: Optional[str] = None,
-        output_path: Optional[str] = None,
-        config: Optional[PipelineConfig] = None,
-        log_level: int = logging.INFO,
+        config: PipelineConfig,
+        data_reader: DateRangeReader | None = None,
+        logger: PipelineLogger | None = None,
     ) -> None:
-        logger.setLevel(log_level)
+        if config.start_date > config.end_date:
+            raise ValueError("The start date must be on or before the end date.")
 
-        if config is None:
-            if input_path is None or output_path is None:
-                raise ValueError(
-                    'Informe input_path e output_path ou forneça um PipelineConfig.'
-                )
-            self.config = PipelineConfig(input_path=input_path, output_path=output_path)
-        else:
-            # Se config for passado, ele manda.
-            self.config = config
+        self.config = config
+        self.logger = logger or PipelineLogger(name="data_pipeline.clean")
+        self.data_reader = data_reader or PostgresDataReader(logger=self.logger)
 
-    def fit(self, X: pd.DataFrame, y=None):
-        return self
-
-    # ---------------------------------------------------------------------
-    # IO
-    # ---------------------------------------------------------------------
     def read(self) -> pd.DataFrame:
-        """Lê o CSV de entrada."""
-        logger.info('Lendo dados: %s', self.config.input_path)
-        return pd.read_csv(self.config.input_path, index_col=0)
+        """Read the configured date range from the database."""
+        self.logger.info(
+            "Reading source rows from %s through %s.",
+            self.config.start_date,
+            self.config.end_date,
+        )
+        dataframe = self.data_reader.read_range(
+            self.config.start_date,
+            self.config.end_date,
+        )
+        if "data" not in dataframe.columns:
+            raise ValueError("The source data must contain a 'data' column.")
 
-    def save(self, df: pd.DataFrame) -> None:
-        """Salva o DataFrame no CSV de saída."""
-        logger.info('Salvando dados: %s', self.config.output_path)
-        df.to_csv(self.config.output_path, index=self.config.save_index)
+        dates = pd.to_datetime(dataframe["data"], errors="raise")
+        if dates.isna().any():
+            raise ValueError("The 'data' column cannot contain null values.")
+        if dates.duplicated().any():
+            raise ValueError("The source data contains duplicate dates.")
 
-    # ---------------------------------------------------------------------
-    # Etapas do pipeline (equivalentes às funções originais)
-    # ---------------------------------------------------------------------
-    @staticmethod
-    def drop_missing_rows(df: pd.DataFrame, columns: Sequence[str]) -> pd.DataFrame:
-        """Remove linhas com valores ausentes nas colunas informadas.
+        dataframe = dataframe.copy()
+        dataframe["data"] = dates
+        return dataframe.set_index("data").sort_index()
 
-        Esta etapa corresponde ao comportamento original de `_clean_data`.
+    def save(self, dataframe: pd.DataFrame) -> None:
+        """Save the cleaned result to the configured CSV output."""
+        output_path = Path(self.config.output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        self.logger.info("Saving cleaned data to %s.", output_path)
+        dataframe.to_csv(output_path, index=self.config.save_index)
 
-        Parameters
-        ----------
-        df:
-            DataFrame de entrada.
-        columns:
-            Colunas a serem verificadas.
+    def drop_missing_rows(
+        self,
+        dataframe: pd.DataFrame,
+        columns: Sequence[str],
+    ) -> pd.DataFrame:
+        """Drop rows with missing values in the specified columns."""
+        if len(columns) == 0:
+            return dataframe
 
-        Returns
-        -------
-        pd.DataFrame
-            DataFrame sem linhas com NA nas colunas alvo.
-        """
-        if not columns:
-            return df
+        before = len(dataframe)
+        cleaned = dataframe.dropna(subset=list(columns))
+        self.logger.info(
+            "Dropped %s rows with missing integer values.",
+            before - len(cleaned),
+        )
+        return cleaned
 
-        before = len(df)
-        df = df.dropna(subset=list(columns))
-        after = len(df)
-        logger.info('drop_missing_rows: removidas %s linhas (de %s para %s).', before - after, before, after)
+    def forward_fill(
+        self,
+        dataframe: pd.DataFrame,
+        columns: Sequence[str],
+    ) -> pd.DataFrame:
+        """Forward-fill selected columns and drop rows still missing values."""
+        if len(columns) == 0:
+            return dataframe
 
-        # Sanity check
-        na_count = int(df[list(columns)].isna().sum().sum())
-        if na_count == 0:
-            logger.info('drop_missing_rows: nenhuma NA restante nas colunas alvo.')
-        else:
-            logger.warning('drop_missing_rows: ainda existem %s NAs nas colunas alvo.', na_count)
-        return df
+        cleaned = dataframe.copy()
+        columns_to_fill = list(columns)
+        cleaned[columns_to_fill] = cleaned[columns_to_fill].ffill()
+        before = len(cleaned)
+        cleaned = cleaned.dropna(subset=columns_to_fill)
+        self.logger.info(
+            "Dropped %s rows that remained incomplete after forward fill.",
+            before - len(cleaned),
+        )
+        return cleaned
 
-    @staticmethod
-    def forward_fill(df: pd.DataFrame, columns: Sequence[str]) -> pd.DataFrame:
-        """Preenche valores ausentes com *forward fill* nas colunas informadas.
-
-        Esta etapa corresponde ao comportamento original de `_fill_data`.
-        Após o ffill, remove linhas que ainda tenham NA nessas colunas.
-
-        Parameters
-        ----------
-        df:
-            DataFrame de entrada.
-        columns:
-            Colunas nas quais aplicar o preenchimento.
-
-        Returns
-        -------
-        pd.DataFrame
-            DataFrame com NAs tratados nas colunas alvo.
-        """
-        if not columns:
-            return df
-
-        cols = list(columns)
-        for col in cols:
-            df[col] = df[col].ffill()
-
-        before = len(df)
-        df = df.dropna(subset=cols)
-        after = len(df)
-        logger.info('forward_fill: removidas %s linhas após ffill (de %s para %s).', before - after, before, after)
-
-        na_count = int(df[cols].isna().sum().sum())
-        if na_count == 0:
-            logger.info('forward_fill: nenhuma NA restante nas colunas alvo.')
-        else:
-            logger.warning('forward_fill: ainda existem %s NAs nas colunas alvo.', na_count)
-        return df
-
-    @staticmethod
     def encode_onehot(
-        df: pd.DataFrame,
+        self,
+        dataframe: pd.DataFrame,
         columns: Sequence[str],
         drop_first: bool = True,
         dtype: type = int,
     ) -> pd.DataFrame:
-        """Codifica colunas categóricas usando one-hot encoding."""
+        """One-hot encode the configured categorical columns."""
         if not columns:
-            return df
-
-        try:
-            return pd.get_dummies(df, columns=list(columns), drop_first=drop_first, dtype=dtype)
-        except Exception as exc:
-            logger.exception('Erro no one-hot encoding: %s', exc)
-            raise
+            return dataframe
+        return pd.get_dummies(
+            dataframe,
+            columns=list(columns),
+            drop_first=drop_first,
+            dtype=dtype,
+        )
 
     def encode_ordinal(
         self,
-        df: pd.DataFrame,
+        dataframe: pd.DataFrame,
         column: str,
-        mapping: Optional[Dict[str, int]] = None,
-        suffix: str = '_encoded',
+        mapping: dict[str, int] | None = None,
+        suffix: str = "_encoded",
         drop_original: bool = True,
     ) -> pd.DataFrame:
-        """Codifica uma coluna categórica ordinalmente.
-
-        Cria uma nova coluna `<column><suffix>` com os valores mapeados.
-
-        Parameters
-        ----------
-        df:
-            DataFrame de entrada.
-        column:
-            Nome da coluna a codificar.
-        mapping:
-            Dicionário opcional de mapeamento. Se None, usa o do config.
-        suffix:
-            Sufixo para o nome da nova coluna.
-        drop_original:
-            Se True, remove a coluna original.
-        """
+        """Map an ordinal column to integer values."""
         if not column:
-            return df
+            return dataframe
 
-        mapping = mapping or self.config.ordinal_mapping
-        new_col = f'{column}{suffix}'
+        encoding = mapping or self.config.ordinal_mapping
+        encoded_column = f"{column}{suffix}"
+        dataframe = dataframe.copy()
+        dataframe[encoded_column] = dataframe[column].map(encoding)
+        if drop_original:
+            dataframe = dataframe.drop(columns=[column])
+        return dataframe
 
-        try:
-            df[new_col] = df[column].map(mapping)
-            if drop_original:
-                df = df.drop(columns=[column])
-        except Exception as exc:
-            logger.exception('Erro na codificação ordinal (%s): %s', column, exc)
-            raise
-
-        return df
-
-    # ---------------------------------------------------------------------
-    # Orquestração
-    # ---------------------------------------------------------------------
     def run(self) -> pd.DataFrame:
-        """Executa o pipeline completo e retorna o DataFrame final."""
-        df = self.read()
+        """Run the full read-clean-encode-save workflow."""
+        dataframe = self.read()
+        integer_columns = dataframe.select_dtypes(include=["int64"]).columns
+        float_columns = dataframe.select_dtypes(include=["float64"]).columns
 
-        int_cols = df.select_dtypes(include=['int64']).columns.tolist()
-        float_cols = df.select_dtypes(include=['float64']).columns.tolist()
+        dataframe = self.drop_missing_rows(dataframe, integer_columns)
+        dataframe = self.forward_fill(dataframe, float_columns)
+        dataframe = self.encode_onehot(
+            dataframe,
+            self.config.categorical_onehot,
+        )
+        dataframe = self.encode_ordinal(
+            dataframe,
+            self.config.categorical_ordinal,
+        )
 
-        logger.info('Colunas int64 detectadas: %s', int_cols)
-        logger.info('Colunas float64 detectadas: %s', float_cols)
-
-        df = self.drop_missing_rows(df, int_cols)
-        df = self.forward_fill(df, float_cols)
-
-        df = self.encode_onehot(df, self.config.categorical_onehot)
-        df = self.encode_ordinal(df, self.config.categorical_ordinal)
-
-        self.save(df)
-        return df
-
-
-def _default_paths() -> tuple[str, str]:
-    """Mantém a convenção de caminhos relativos ao diretório do script."""
-    actual_dir = os.path.dirname(os.path.dirname(__file__))
-    input_path = os.path.join(actual_dir, 'sensors', 'dados_agro_atualizado.csv')
-    output_path = os.path.join(actual_dir, 'sensors','dados_limpos.csv')
-    return input_path, output_path
+        self.save(dataframe)
+        return dataframe
 
 
-def clean() -> pd.DataFrame:
-    """Função de compatibilidade com a versão anterior."""
-    input_path, output_path = _default_paths()
-    pipeline = DataCleanPipeline(input_path=input_path, output_path=output_path)
-    return pipeline.run()
+def _default_output_path() -> str:
+    sensors_path = Path(__file__).resolve().parents[1] / "sensors"
+    return str(sensors_path / "dados_limpos.csv")
 
 
-# 
-# if __name__ == '__main__':
-#    clean()
+def _date_range_from_environment() -> tuple[dt.date, dt.date]:
+    start_value = os.environ.get("CLEAN_START_DATE")
+    end_value = os.environ.get("CLEAN_END_DATE")
+    if not start_value or not end_value:
+        raise ValueError(
+            "Provide start_date and end_date, or set CLEAN_START_DATE and "
+            "CLEAN_END_DATE in the environment."
+        )
+
+    try:
+        start = dt.date.fromisoformat(start_value)
+        end = dt.date.fromisoformat(end_value)
+    except ValueError as error:
+        raise ValueError(
+            "CLEAN_START_DATE and CLEAN_END_DATE must use YYYY-MM-DD format."
+        ) from error
+    return start, end
+
+
+def clean(
+    start_date: dt.date | None = None,
+    end_date: dt.date | None = None,
+) -> pd.DataFrame:
+    """Run the cleaning pipeline for explicit dates or configured environment dates."""
+    repository_root = Path(__file__).resolve().parents[2]
+    load_dotenv(repository_root / ".env")
+
+    if (start_date is None) != (end_date is None):
+        raise ValueError("Both start_date and end_date must be provided together.")
+    if start_date is None or end_date is None:
+        start_date, end_date = _date_range_from_environment()
+
+    config = PipelineConfig(
+        start_date=start_date,
+        end_date=end_date,
+        output_path=_default_output_path(),
+    )
+    return DataCleanPipeline(config).run()
+
+
+if __name__ == "__main__":
+    clean()
